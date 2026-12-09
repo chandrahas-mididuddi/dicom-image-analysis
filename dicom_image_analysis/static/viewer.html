@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DICOM Image Analysis — Demo Viewer</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+  .warn { background: #fff3cd; border: 1px solid #e6c200; padding: 0.75rem 1rem; border-radius: 6px; }
+  canvas { border: 1px solid #ccc; image-rendering: pixelated; width: 512px; max-width: 100%; }
+  pre { background: #f4f4f4; padding: 0.75rem; border-radius: 6px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>DICOM Image Analysis — Demo Viewer</h1>
+<p class="warn"><strong>Demo only — synthetic data.</strong> This page works with
+made-up DICOM files from the demo generator. It is not a clinical tool and
+must not be used for diagnosis.</p>
+
+<p>
+  <input type="file" id="file" accept=".dcm">
+  <button id="run">Run segmentation</button>
+</p>
+<p id="status">Pick a synthetic .dcm file, then press “Run segmentation”.</p>
+<canvas id="canvas" width="64" height="64"></canvas>
+<pre id="stats"></pre>
+
+<script>
+const fileInput = document.getElementById('file');
+const statusEl = document.getElementById('status');
+const statsEl = document.getElementById('stats');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+function drawImage(base64, overlayBase64) {
+  const img = new Image();
+  img.onload = () => {
+    canvas.width = img.width;
+    canvas.height = img.height;
+    ctx.drawImage(img, 0, 0);
+    if (overlayBase64) {
+      const mask = new Image();
+      mask.onload = () => {
+        // Red overlay where the mask is white.
+        const off = document.createElement('canvas');
+        off.width = mask.width; off.height = mask.height;
+        const octx = off.getContext('2d');
+        octx.drawImage(mask, 0, 0);
+        const data = octx.getImageData(0, 0, off.width, off.height);
+        const out = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        for (let i = 0; i < data.data.length; i += 4) {
+          if (data.data[i] > 128) {
+            out.data[i] = 255; out.data[i + 1] = 0; out.data[i + 2] = 0; out.data[i + 3] = 160;
+          }
+        }
+        ctx.putImageData(out, 0, 0);
+      };
+      mask.src = 'data:image/png;base64,' + overlayBase64;
+    }
+  };
+  img.src = 'data:image/png;base64,' + base64;
+}
+
+document.getElementById('run').addEventListener('click', async () => {
+  const file = fileInput.files[0];
+  if (!file) { statusEl.textContent = 'Choose a .dcm file first.'; return; }
+  statusEl.textContent = 'Running…';
+  const form = new FormData();
+  form.append('file', file);
+  try {
+    const res = await fetch('/predict', { method: 'POST', body: form });
+    if (!res.ok) {
+      const err = await res.json();
+      statusEl.textContent = 'Error: ' + (err.detail || res.status);
+      return;
+    }
+    const data = await res.json();
+    drawImage(data.image_png_base64, data.mask_png_base64);
+    statsEl.textContent = JSON.stringify({
+      file: data.filename,
+      size: data.rows + 'x' + data.columns,
+      modality: data.modality,
+      study: data.study_description,
+      stats: data.stats,
+    }, null, 2);
+    statusEl.textContent = 'Done — red overlay is the predicted mask.';
+  } catch (e) {
+    statusEl.textContent = 'Request failed: ' + e;
+  }
+});
+</script>
+</body>
+</html>
